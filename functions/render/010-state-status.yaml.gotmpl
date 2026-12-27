@@ -1,0 +1,60 @@
+# code: language=yaml
+#
+# Extract observed Helm release readiness and compute XR status.
+#
+
+{{- $observed := $.observed.resources | default dict }}
+
+{{- $relEntry := get $observed "helm-release-holmes" | default dict }}
+{{- $relResource := $relEntry.resource | default dict }}
+{{- $relStatus := $relResource.status | default dict }}
+{{- $relReady := false }}
+{{- range ($relStatus.conditions | default list) }}
+  {{- if and (eq .type "Ready") (eq .status "True") }}
+    {{- $relReady = true }}
+  {{- end }}
+{{- end }}
+
+{{- $nsEntry := get $observed "namespace" | default dict }}
+{{- $nsResource := $nsEntry.resource | default dict }}
+{{- $nsStatus := $nsResource.status | default dict }}
+{{- $nsReady := false }}
+{{- range ($nsStatus.conditions | default list) }}
+  {{- if and (eq .type "Ready") (eq .status "True") }}
+    {{- $nsReady = true }}
+  {{- end }}
+{{- end }}
+
+{{- $piReady := true }}
+{{- if $state.podIdentity.enabled }}
+  {{- $piEntry := get $observed "pod-identity" | default dict }}
+  {{- $piResource := $piEntry.resource | default dict }}
+  {{- $piStatus := $piResource.status | default dict }}
+  {{- $piReady = false }}
+  {{- range ($piStatus.conditions | default list) }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $piReady = true }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- $state = set $state "observed" (dict
+  "helmReleaseReady" $relReady
+  "namespaceReady" $nsReady
+  "podIdentityReady" $piReady
+) }}
+
+{{- $state = set $state "status" (dict
+  "ready" false
+  "mode" $state.remediation.mode
+  "namespace" $state.namespace
+  "serviceAccount" $state.serviceAccount.name
+  "endpoints" (dict
+    "prometheus" $state.observe.prometheus.url
+    "alertmanager" $state.observe.alertmanager.url
+    "loki" $state.observe.loki.url
+    "tempo" $state.observe.tempo.url
+    "argocd" $state.gitops.server
+  )
+  "remediationMcpEnabled" $state.remediation.mcp.enabled
+) }}

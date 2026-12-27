@@ -1,0 +1,78 @@
+# code: language=yaml
+#
+# Optional EKS Pod Identity for the Holmes ServiceAccount.
+# Default policy allows Bedrock invoke plus read-only AWS inspection.
+#
+
+{{- if $state.podIdentity.enabled }}
+{{- $identity := $state.podIdentity }}
+---
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: PodIdentity
+metadata:
+  name: {{ $identity.name | quote }}
+  annotations:
+    {{ setResourceNameAnnotation "pod-identity" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  clusterName: {{ $state.clusterName }}
+  region: {{ $identity.region }}
+  providerConfigRef:
+    name: {{ $state.awsProviderConfigRef.name }}
+    kind: {{ $state.awsProviderConfigRef.kind }}
+  {{- if $identity.rolePrefix }}
+  rolePrefix: {{ $identity.rolePrefix }}
+  {{- end }}
+  {{- if $identity.permissionsBoundaryArn }}
+  permissionsBoundaryArn: {{ $identity.permissionsBoundaryArn }}
+  {{- end }}
+  serviceAccount:
+    name: {{ $state.serviceAccount.name }}
+    namespace: {{ $state.serviceAccount.namespace }}
+  {{- if gt (len $identity.managedPolicyArns) 0 }}
+  managedPolicyArns: {{ $identity.managedPolicyArns | toJson }}
+  {{- end }}
+  {{- if gt (len $identity.inlinePolicy) 0 }}
+  inlinePolicy: {{ $identity.inlinePolicy | toJson }}
+  {{- else }}
+  inlinePolicy:
+    - name: holmes-bedrock
+      policy: |
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "bedrock:InvokeModel",
+                "bedrock:InvokeModelWithResponseStream",
+                "bedrock:ListFoundationModels",
+                "bedrock:GetFoundationModel"
+              ],
+              "Resource": "*"
+            }
+          ]
+        }
+    - name: holmes-aws-inspect
+      policy: |
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "eks:DescribeCluster",
+                "eks:ListClusters",
+                "ec2:DescribeInstances",
+                "ec2:DescribeRegions",
+                "cloudwatch:GetMetricData",
+                "cloudwatch:ListMetrics",
+                "cloudwatch:DescribeAlarms"
+              ],
+              "Resource": "*"
+            }
+          ]
+        }
+  {{- end }}
+{{- end }}

@@ -1,0 +1,291 @@
+# code: language=yaml
+#
+# Initialize $state with spec defaults for HolmesStack.
+#
+# Defaults wire HolmesGPT to observe-stack (monitoring) and gitops-stack
+# (argocd). Live cluster writes stay off: remediation mode is
+# recommend-and-pr and the Kubernetes Remediation MCP is disabled.
+#
+
+{{- $xr := getCompositeResource . }}
+{{- $spec := $xr.spec | default dict }}
+{{- $metadata := $xr.metadata | default dict }}
+
+# ==============================================================================
+# Core defaults
+# ==============================================================================
+{{- $name := $metadata.name | default "holmes" }}
+{{- $clusterName := $spec.clusterName | default $name }}
+{{- $namespace := $spec.namespace | default "holmes" }}
+{{- $releaseName := $spec.releaseName | default "holmes" }}
+{{- $managementPolicies := $spec.managementPolicies | default (list "*") }}
+# renovate: datasource=helm depName=holmes registryUrl=https://robusta-charts.storage.googleapis.com
+{{- $chartVersion := $spec.chartVersion | default "0.50.0" }}
+
+{{- $defaultLabels := dict
+  "hops.ops.com.ai/managed" "true"
+  (printf "hops.ops.com.ai/%s" (lower $xr.kind)) $name
+}}
+{{- $labels := merge $defaultLabels ($spec.labels | default dict) }}
+
+{{- $helmProviderConfigRef := $spec.helmProviderConfigRef | default dict }}
+{{- $helmProviderConfigRef = dict
+  "name" ($helmProviderConfigRef.name | default $clusterName)
+  "kind" ($helmProviderConfigRef.kind | default "ProviderConfig")
+}}
+
+{{- $k8sProviderConfigRef := $spec.kubernetesProviderConfigRef | default dict }}
+{{- $k8sProviderConfigRef = dict
+  "name" ($k8sProviderConfigRef.name | default $clusterName)
+  "kind" ($k8sProviderConfigRef.kind | default "ProviderConfig")
+}}
+
+{{- $awsProviderConfigRef := $spec.awsProviderConfigRef | default dict }}
+{{- $awsProviderConfigRef = dict
+  "name" ($awsProviderConfigRef.name | default "default")
+  "kind" ($awsProviderConfigRef.kind | default "ProviderConfig")
+}}
+
+# ==============================================================================
+# ServiceAccount
+# ==============================================================================
+{{- $saSpec := $spec.serviceAccount | default dict }}
+{{- $saName := $saSpec.name | default "holmes" }}
+{{- $saAnnotations := $saSpec.annotations | default dict }}
+
+# ==============================================================================
+# LLM
+# ==============================================================================
+{{- $llmSpec := $spec.llm | default dict }}
+{{- $llmProvider := $llmSpec.provider | default "anthropic" }}
+{{- $llmSecret := $llmSpec.secretRef | default dict }}
+{{- $llmSecretName := $llmSecret.name | default "holmes-llm" }}
+{{- $llmSecretKey := $llmSecret.key | default "api-key" }}
+{{- $llmRegion := $llmSpec.region | default "us-east-1" }}
+{{- $llmBaseUrl := $llmSpec.baseUrl | default "" }}
+{{- $llmModelName := $llmSpec.name | default $llmProvider }}
+{{- $llmModel := $llmSpec.model | default "" }}
+{{- if eq $llmModel "" }}
+  {{- if eq $llmProvider "anthropic" }}
+    {{- $llmModel = "anthropic/claude-sonnet-4-5-20250929" }}
+  {{- else if eq $llmProvider "openai" }}
+    {{- $llmModel = "openai/gpt-4.1" }}
+  {{- else if eq $llmProvider "bedrock" }}
+    {{- $llmModel = "bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0" }}
+  {{- else if eq $llmProvider "openai-compatible" }}
+    {{- $llmModel = "openai/custom" }}
+  {{- end }}
+{{- end }}
+{{- if and (eq $llmProvider "openai-compatible") (eq $llmBaseUrl "") }}
+  {{- fail "spec.llm.baseUrl is required when spec.llm.provider is openai-compatible" }}
+{{- end }}
+
+# ==============================================================================
+# observe-stack endpoints
+# ==============================================================================
+{{- $observe := $spec.observe | default dict }}
+{{- $observeNs := $observe.namespace | default "monitoring" }}
+
+{{- $prom := $observe.prometheus | default dict }}
+{{- $promEnabled := true }}
+{{- if hasKey $prom "enabled" }}{{- $promEnabled = $prom.enabled }}{{- end }}
+{{- $promUrl := $prom.url | default (printf "http://kube-prometheus-stack-prometheus.%s.svc:9090" $observeNs) }}
+
+{{- $am := $observe.alertmanager | default dict }}
+{{- $amEnabled := true }}
+{{- if hasKey $am "enabled" }}{{- $amEnabled = $am.enabled }}{{- end }}
+{{- $amUrl := $am.url | default (printf "http://kube-prometheus-stack-alertmanager.%s.svc:9093" $observeNs) }}
+{{- $amWebhook := $am.webhook | default dict }}
+{{- $amWebhookEnabled := true }}
+{{- if hasKey $amWebhook "enabled" }}{{- $amWebhookEnabled = $amWebhook.enabled }}{{- end }}
+
+{{- $loki := $observe.loki | default dict }}
+{{- $lokiEnabled := true }}
+{{- if hasKey $loki "enabled" }}{{- $lokiEnabled = $loki.enabled }}{{- end }}
+{{- $lokiUrl := $loki.url | default (printf "http://loki-gateway.%s.svc:80" $observeNs) }}
+
+{{- $tempo := $observe.tempo | default dict }}
+{{- $tempoEnabled := true }}
+{{- if hasKey $tempo "enabled" }}{{- $tempoEnabled = $tempo.enabled }}{{- end }}
+{{- $tempoUrl := $tempo.url | default (printf "http://tempo.%s.svc:3200" $observeNs) }}
+
+{{- $kps := $observe.kubePrometheusStack | default dict }}
+{{- $kpsEnabled := true }}
+{{- if hasKey $kps "enabled" }}{{- $kpsEnabled = $kps.enabled }}{{- end }}
+
+{{- $toolsets := $spec.toolsets | default dict }}
+{{- $k8sCoreEnabled := true }}
+{{- if hasKey $toolsets "kubernetesCore" }}{{- $k8sCoreEnabled = $toolsets.kubernetesCore }}{{- end }}
+{{- $k8sLogsEnabled := true }}
+{{- if hasKey $toolsets "kubernetesLogs" }}{{- $k8sLogsEnabled = $toolsets.kubernetesLogs }}{{- end }}
+
+# ==============================================================================
+# gitops-stack / Argo CD
+# ==============================================================================
+{{- $gitops := $spec.gitops | default dict }}
+{{- $gitopsEnabled := true }}
+{{- if hasKey $gitops "enabled" }}{{- $gitopsEnabled = $gitops.enabled }}{{- end }}
+{{- $argoNs := $gitops.namespace | default "argocd" }}
+{{- $argoServer := $gitops.server | default (printf "argocd-server.%s.svc.cluster.local" $argoNs) }}
+{{- $argoSecret := $gitops.secretRef | default dict }}
+{{- $argoSecretName := $argoSecret.name | default "holmes-argocd" }}
+{{- $argoSecretKey := $argoSecret.key | default "token" }}
+
+# ==============================================================================
+# GitHub recommend-and-PR
+# ==============================================================================
+{{- $github := $spec.github | default dict }}
+{{- $githubSecret := $github.secretRef | default dict }}
+{{- $githubSecretName := $githubSecret.name | default "" }}
+{{- $githubSecretKey := $githubSecret.key | default "token" }}
+{{- $githubEnabled := false }}
+{{- if hasKey $github "enabled" }}
+  {{- $githubEnabled = $github.enabled }}
+{{- else if $githubSecretName }}
+  {{- $githubEnabled = true }}
+{{- end }}
+{{- if and $githubEnabled (eq $githubSecretName "") }}
+  {{- fail "spec.github.secretRef.name is required when GitHub integration is enabled" }}
+{{- end }}
+{{- $githubRepo := $github.repository | default "" }}
+
+# ==============================================================================
+# Slack
+# ==============================================================================
+{{- $slack := $spec.slack | default dict }}
+{{- $slackSecret := $slack.secretRef | default dict }}
+{{- $slackSecretName := $slackSecret.name | default "" }}
+{{- $slackSecretKey := $slackSecret.key | default "token" }}
+{{- $slackEnabled := false }}
+{{- if hasKey $slack "enabled" }}
+  {{- $slackEnabled = $slack.enabled }}
+{{- else if $slackSecretName }}
+  {{- $slackEnabled = true }}
+{{- end }}
+{{- if and $slackEnabled (eq $slackSecretName "") }}
+  {{- fail "spec.slack.secretRef.name is required when Slack is enabled" }}
+{{- end }}
+{{- $slackChannel := $slack.channel | default "#holmes" }}
+
+# ==============================================================================
+# Remediation
+# ==============================================================================
+{{- $remediation := $spec.remediation | default dict }}
+{{- $remediationMode := $remediation.mode | default "recommend-and-pr" }}
+{{- $mcp := $remediation.mcp | default dict }}
+{{- $mcpEnabled := false }}
+{{- if hasKey $mcp "enabled" }}{{- $mcpEnabled = $mcp.enabled }}{{- end }}
+{{- $mcpAllowed := $mcp.allowedCommands | default "delete,scale,rollout,drain,cordon,uncordon" }}
+
+# ==============================================================================
+# Operator + Pod Identity
+# ==============================================================================
+{{- $operator := $spec.operator | default dict }}
+{{- $operatorEnabled := true }}
+{{- if hasKey $operator "enabled" }}{{- $operatorEnabled = $operator.enabled }}{{- end }}
+
+{{- $podIdentity := $spec.podIdentity | default dict }}
+{{- $podIdentityEnabled := false }}
+{{- if hasKey $podIdentity "enabled" }}{{- $podIdentityEnabled = $podIdentity.enabled }}{{- end }}
+{{- $podIdentityRegion := $podIdentity.region | default "" }}
+{{- if and $podIdentityEnabled (eq $podIdentityRegion "") }}
+  {{- fail "spec.podIdentity.region is required when podIdentity is enabled" }}
+{{- end }}
+
+{{- $resources := $spec.resources | default dict }}
+{{- if not $resources }}
+  {{- $resources = dict
+    "requests" (dict "cpu" "200m" "memory" "2Gi")
+    "limits" (dict "memory" "2Gi")
+  }}
+{{- end }}
+
+# ==============================================================================
+# Initialize $state
+# ==============================================================================
+{{- $state := dict
+  "name" $name
+  "kind" $xr.kind
+  "apiVersion" $xr.apiVersion
+  "clusterName" $clusterName
+  "xrNamespace" ($metadata.namespace | default "default")
+  "namespace" $namespace
+  "releaseName" $releaseName
+  "chartVersion" $chartVersion
+  "managementPolicies" $managementPolicies
+  "labels" $labels
+  "helmProviderConfigRef" $helmProviderConfigRef
+  "kubernetesProviderConfigRef" $k8sProviderConfigRef
+  "awsProviderConfigRef" $awsProviderConfigRef
+  "values" ($spec.values | default dict)
+  "overrideAllValues" ($spec.overrideAllValues | default dict)
+  "resources" $resources
+  "serviceAccount" (dict
+    "name" $saName
+    "namespace" $namespace
+    "annotations" $saAnnotations
+  )
+  "llm" (dict
+    "provider" $llmProvider
+    "model" $llmModel
+    "name" $llmModelName
+    "secretName" $llmSecretName
+    "secretKey" $llmSecretKey
+    "baseUrl" $llmBaseUrl
+    "region" $llmRegion
+  )
+  "observe" (dict
+    "namespace" $observeNs
+    "prometheus" (dict "enabled" $promEnabled "url" $promUrl)
+    "alertmanager" (dict
+      "enabled" $amEnabled
+      "url" $amUrl
+      "webhook" (dict "enabled" $amWebhookEnabled)
+    )
+    "loki" (dict "enabled" $lokiEnabled "url" $lokiUrl)
+    "tempo" (dict "enabled" $tempoEnabled "url" $tempoUrl)
+    "kubePrometheusStack" (dict "enabled" $kpsEnabled)
+  )
+  "toolsets" (dict
+    "kubernetesCore" $k8sCoreEnabled
+    "kubernetesLogs" $k8sLogsEnabled
+  )
+  "gitops" (dict
+    "enabled" $gitopsEnabled
+    "namespace" $argoNs
+    "server" $argoServer
+    "secretName" $argoSecretName
+    "secretKey" $argoSecretKey
+  )
+  "github" (dict
+    "enabled" $githubEnabled
+    "secretName" $githubSecretName
+    "secretKey" $githubSecretKey
+    "repository" $githubRepo
+  )
+  "slack" (dict
+    "enabled" $slackEnabled
+    "secretName" $slackSecretName
+    "secretKey" $slackSecretKey
+    "channel" $slackChannel
+  )
+  "remediation" (dict
+    "mode" $remediationMode
+    "mcp" (dict
+      "enabled" $mcpEnabled
+      "allowedCommands" $mcpAllowed
+    )
+  )
+  "operator" (dict "enabled" $operatorEnabled)
+  "podIdentity" (dict
+    "enabled" $podIdentityEnabled
+    "region" $podIdentityRegion
+    "rolePrefix" ($podIdentity.rolePrefix | default "")
+    "permissionsBoundaryArn" ($podIdentity.permissionsBoundaryArn | default "")
+    "managedPolicyArns" ($podIdentity.managedPolicyArns | default list)
+    "inlinePolicy" ($podIdentity.inlinePolicy | default list)
+    "name" (printf "%s-holmes" $name)
+  )
+  "observed" (dict)
+  "status" (dict)
+}}

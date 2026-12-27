@@ -1,0 +1,379 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: holmesstacks.hops.ops.com.ai
+spec:
+  group: hops.ops.com.ai
+  names:
+    kind: HolmesStack
+    plural: holmesstacks
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    referenceable: true
+    served: true
+    schema:
+      openAPIV3Schema:
+        description: HolmesStack installs HolmesGPT and wires it to observe-stack, Argo CD, GitHub recommend-and-PR remediation, Slack, and optional EKS Pod Identity.
+        type: object
+        properties:
+          spec:
+            description: HolmesStackSpec defines the desired state.
+            type: object
+            properties:
+              clusterName:
+                description: Name of the target cluster. Used as default for helmProviderConfigRef.name and resource naming.
+                type: string
+              managementPolicies:
+                description: Management policies for all composed resources. Defaults to ["*"].
+                type: array
+                items:
+                  type: string
+                default:
+                - "*"
+              labels:
+                description: Custom labels applied to all managed resources.
+                type: object
+                additionalProperties:
+                  type: string
+                x-kubernetes-preserve-unknown-fields: true
+              helmProviderConfigRef:
+                description: Reference to the Helm ProviderConfig. Defaults to clusterName.
+                type: object
+                properties:
+                  name:
+                    description: Name of the Helm ProviderConfig.
+                    type: string
+                  kind:
+                    description: Kind of the ProviderConfig. Defaults to ProviderConfig.
+                    type: string
+                    enum:
+                    - ProviderConfig
+                    - ClusterProviderConfig
+              kubernetesProviderConfigRef:
+                description: Reference to the Kubernetes ProviderConfig. Defaults to clusterName.
+                type: object
+                properties:
+                  name:
+                    description: Name of the Kubernetes ProviderConfig.
+                    type: string
+                  kind:
+                    description: Kind of the ProviderConfig. Defaults to ProviderConfig.
+                    type: string
+                    enum:
+                    - ProviderConfig
+                    - ClusterProviderConfig
+              awsProviderConfigRef:
+                description: Reference to the AWS ProviderConfig used when podIdentity is enabled. Defaults to default.
+                type: object
+                properties:
+                  name:
+                    description: Name of the AWS ProviderConfig.
+                    type: string
+                  kind:
+                    description: Kind of the ProviderConfig. Defaults to ProviderConfig.
+                    type: string
+                    enum:
+                    - ProviderConfig
+                    - ClusterProviderConfig
+              namespace:
+                description: Namespace for the HolmesGPT install. Defaults to holmes.
+                type: string
+              releaseName:
+                description: Helm release name. Defaults to holmes.
+                type: string
+              chartVersion:
+                description: Version of the robusta/holmes chart. Defaults to 0.50.0.
+                type: string
+              values:
+                description: Helm values merged on top of stack defaults.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              overrideAllValues:
+                description: Helm values that replace all stack defaults.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              resources:
+                description: HolmesGPT container resource requests and limits.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              serviceAccount:
+                description: HolmesGPT ServiceAccount wiring. The chart creates this account with a read-only ClusterRole.
+                type: object
+                properties:
+                  name:
+                    description: ServiceAccount name. Defaults to holmes.
+                    type: string
+                  annotations:
+                    description: Extra ServiceAccount annotations.
+                    type: object
+                    additionalProperties:
+                      type: string
+              llm:
+                description: LLM backend configuration. Secrets are referenced, never inlined.
+                type: object
+                properties:
+                  provider:
+                    description: LLM provider. Defaults to anthropic.
+                    type: string
+                    enum:
+                    - anthropic
+                    - openai
+                    - bedrock
+                    - openai-compatible
+                  model:
+                    description: Provider model identifier. Defaults depend on provider.
+                    type: string
+                  name:
+                    description: Model name exposed in Holmes modelList. Defaults to the provider name.
+                    type: string
+                  secretRef:
+                    description: Kubernetes Secret that holds the provider API key. Required for anthropic, openai, and openai-compatible unless Pod Identity covers Bedrock.
+                    type: object
+                    properties:
+                      name:
+                        description: Secret name in the Holmes namespace.
+                        type: string
+                      key:
+                        description: Secret key. Defaults to api-key.
+                        type: string
+                  baseUrl:
+                    description: OpenAI-compatible API base URL. Required when provider is openai-compatible.
+                    type: string
+                  region:
+                    description: AWS region for Bedrock. Defaults to us-east-1.
+                    type: string
+              observe:
+                description: observe-stack endpoints and toolset toggles. Every URL is overridable.
+                type: object
+                properties:
+                  namespace:
+                    description: observe-stack namespace. Defaults to monitoring.
+                    type: string
+                  prometheus:
+                    description: Prometheus metrics toolset.
+                    type: object
+                    properties:
+                      enabled:
+                        description: Enable prometheus/metrics. Defaults to true.
+                        type: boolean
+                      url:
+                        description: Prometheus URL. Defaults to the observe-stack kube-prometheus-stack service.
+                        type: string
+                  alertmanager:
+                    description: Alertmanager fetch and webhook integration.
+                    type: object
+                    properties:
+                      enabled:
+                        description: Enable Alertmanager integration. Defaults to true.
+                        type: boolean
+                      url:
+                        description: Alertmanager URL. Defaults to the observe-stack Alertmanager service.
+                        type: string
+                      webhook:
+                        description: Allow Alertmanager to reach the Holmes API.
+                        type: object
+                        properties:
+                          enabled:
+                            description: Open the Holmes NetworkPolicy to the observe-stack namespace. Defaults to true.
+                            type: boolean
+                  loki:
+                    description: Loki log toolset. Holmes toolset name is grafana/loki.
+                    type: object
+                    properties:
+                      enabled:
+                        description: Enable Loki. Defaults to true.
+                        type: boolean
+                      url:
+                        description: Loki URL. Defaults to the observe-stack Loki gateway.
+                        type: string
+                  tempo:
+                    description: Tempo trace toolset. Holmes toolset name is grafana/tempo.
+                    type: object
+                    properties:
+                      enabled:
+                        description: Enable Tempo. Defaults to true.
+                        type: boolean
+                      url:
+                        description: Tempo URL. Defaults to the observe-stack Tempo service.
+                        type: string
+                  kubePrometheusStack:
+                    description: kubernetes/kube-prometheus-stack toolset.
+                    type: object
+                    properties:
+                      enabled:
+                        description: Enable kube-prometheus-stack target inspection. Defaults to true.
+                        type: boolean
+              toolsets:
+                description: Built-in HolmesGPT toolset toggles.
+                type: object
+                properties:
+                  kubernetesCore:
+                    description: Enable kubernetes/core. Defaults to true.
+                    type: boolean
+                  kubernetesLogs:
+                    description: Enable kubernetes/logs. Defaults to true.
+                    type: boolean
+              gitops:
+                description: Argo CD argocd/core toolset wiring.
+                type: object
+                properties:
+                  enabled:
+                    description: Enable argocd/core. Defaults to true.
+                    type: boolean
+                  namespace:
+                    description: Argo CD namespace. Defaults to argocd.
+                    type: string
+                  server:
+                    description: Argo CD server host. Defaults to argocd-server.<namespace>.svc.cluster.local.
+                    type: string
+                  secretRef:
+                    description: Secret that holds the Argo CD auth token.
+                    type: object
+                    properties:
+                      name:
+                        description: Secret name in the Holmes namespace. Defaults to holmes-argocd.
+                        type: string
+                      key:
+                        description: Secret key. Defaults to token.
+                        type: string
+              github:
+                description: GitHub MCP integration used for recommend-and-PR remediation.
+                type: object
+                properties:
+                  enabled:
+                    description: Enable the GitHub MCP server. Defaults to true when secretRef.name is set.
+                    type: boolean
+                  secretRef:
+                    description: Secret that holds the GitHub token under the chart key token unless overridden.
+                    type: object
+                    properties:
+                      name:
+                        description: Secret name in the Holmes namespace.
+                        type: string
+                      key:
+                        description: Secret key. Defaults to token.
+                        type: string
+                  repository:
+                    description: GitOps repository Holmes should open pull requests against, as owner/name.
+                    type: string
+              slack:
+                description: Slack notification support for investigation results.
+                type: object
+                properties:
+                  enabled:
+                    description: Enable Slack. Defaults to true when secretRef.name is set.
+                    type: boolean
+                  channel:
+                    description: Slack channel for operator notifications. Defaults to #holmes.
+                    type: string
+                  secretRef:
+                    description: Secret that holds the Slack bot token.
+                    type: object
+                    properties:
+                      name:
+                        description: Secret name in the Holmes namespace.
+                        type: string
+                      key:
+                        description: Secret key. Defaults to token.
+                        type: string
+              remediation:
+                description: Remediation mode. v1 defaults to recommend-and-PR with live writes disabled.
+                type: object
+                properties:
+                  mode:
+                    description: Operating mode. Defaults to recommend-and-pr.
+                    type: string
+                    enum:
+                    - recommend-and-pr
+                    - investigate-only
+                  mcp:
+                    description: Optional Kubernetes Remediation MCP. Disabled by default so Holmes does not fight Argo CD.
+                    type: object
+                    properties:
+                      enabled:
+                        description: Enable the Kubernetes Remediation MCP. Defaults to false.
+                        type: boolean
+                      allowedCommands:
+                        description: kubectl verb allowlist for approval-gated live actions. Defaults to delete,scale,rollout,drain,cordon,uncordon.
+                        type: string
+              operator:
+                description: Holmes Operator for scheduled checks and Slack destinations.
+                type: object
+                properties:
+                  enabled:
+                    description: Deploy the Holmes Operator. Defaults to true.
+                    type: boolean
+              podIdentity:
+                description: Optional EKS Pod Identity for Bedrock and read-only AWS inspection.
+                type: object
+                properties:
+                  enabled:
+                    description: Compose an aws.hops.ops.com.ai PodIdentity. Defaults to false.
+                    type: boolean
+                  region:
+                    description: AWS region hosting the EKS cluster. Required when enabled.
+                    type: string
+                  rolePrefix:
+                    description: Prefix prepended to the generated IAM role name.
+                    type: string
+                  permissionsBoundaryArn:
+                    description: IAM permissions boundary ARN.
+                    type: string
+                  managedPolicyArns:
+                    description: Managed policy ARNs attached to the role.
+                    type: array
+                    items:
+                      type: string
+                  inlinePolicy:
+                    description: Inline IAM policies. When omitted, Bedrock invoke and read-only inspect policies are used.
+                    type: array
+                    items:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+            required:
+            - clusterName
+            x-kubernetes-validations:
+            - rule: "!has(self.llm) || !has(self.llm.provider) || self.llm.provider != 'openai-compatible' || (has(self.llm.baseUrl) && self.llm.baseUrl != '')"
+              message: spec.llm.baseUrl is required when spec.llm.provider is openai-compatible
+            - rule: "!has(self.podIdentity) || !has(self.podIdentity.enabled) || !self.podIdentity.enabled || (has(self.podIdentity.region) && self.podIdentity.region != '')"
+              message: spec.podIdentity.region is required when podIdentity is enabled
+            - rule: "!has(self.github) || !has(self.github.enabled) || !self.github.enabled || (has(self.github.secretRef) && has(self.github.secretRef.name) && self.github.secretRef.name != '')"
+              message: spec.github.secretRef.name is required when GitHub integration is enabled
+            - rule: "!has(self.slack) || !has(self.slack.enabled) || !self.slack.enabled || (has(self.slack.secretRef) && has(self.slack.secretRef.name) && self.slack.secretRef.name != '')"
+              message: spec.slack.secretRef.name is required when Slack is enabled
+          status:
+            description: HolmesStackStatus defines the observed state.
+            type: object
+            properties:
+              ready:
+                description: Overall readiness of the Holmes stack.
+                type: boolean
+              mode:
+                description: Effective remediation mode.
+                type: string
+              namespace:
+                description: Holmes install namespace.
+                type: string
+              serviceAccount:
+                description: Holmes ServiceAccount name.
+                type: string
+              endpoints:
+                description: Resolved observe-stack and Argo CD endpoints.
+                type: object
+                properties:
+                  prometheus:
+                    type: string
+                  alertmanager:
+                    type: string
+                  loki:
+                    type: string
+                  tempo:
+                    type: string
+                  argocd:
+                    type: string
+              remediationMcpEnabled:
+                description: Whether the Kubernetes Remediation MCP is enabled.
+                type: boolean
+        required:
+        - spec

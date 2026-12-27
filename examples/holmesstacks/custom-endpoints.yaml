@@ -1,0 +1,27 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: HolmesStack
+metadata:
+  name: holmes
+  namespace: default
+spec:
+  clusterName: staging-cluster
+  llm:
+    provider: openai-compatible
+    model: openai/llama-3.1
+    baseUrl: https://llm.internal.example/v1
+    secretRef:
+      name: holmes-llm
+      key: api-key
+  observe:
+    namespace: observability
+    prometheus:
+      url: http://prometheus.observability.svc:9090
+    alertmanager:
+      url: http://alertmanager.observability.svc:9093
+    loki:
+      url: http://loki.observability.svc:3100
+    tempo:
+      url: http://tempo.observability.svc:3200
+  gitops:
+    namespace: argo
+    server: argocd-server.argo.svc.cluster.local
