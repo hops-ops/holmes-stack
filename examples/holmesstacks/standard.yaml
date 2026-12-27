@@ -1,0 +1,36 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: HolmesStack
+metadata:
+  name: holmes
+  namespace: default
+spec:
+  clusterName: production-cluster
+  namespace: holmes
+  labels:
+    team: platform
+  llm:
+    provider: anthropic
+    secretRef:
+      name: holmes-llm
+      key: api-key
+  observe:
+    namespace: monitoring
+  gitops:
+    namespace: argocd
+    secretRef:
+      name: holmes-argocd
+      key: token
+  github:
+    secretRef:
+      name: holmes-github
+      key: token
+    repository: hops-ops/hops-gitops
+  slack:
+    secretRef:
+      name: holmes-slack
+      key: token
+    channel: "#platform-alerts"
+  remediation:
+    mode: recommend-and-pr
+    mcp:
+      enabled: false

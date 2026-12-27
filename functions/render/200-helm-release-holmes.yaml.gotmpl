@@ -1,0 +1,236 @@
+# code: language=yaml
+#
+# Helm Release: HolmesGPT (robusta/holmes)
+#
+# Chart: https://robusta-charts.storage.googleapis.com
+# Defaults wire observe-stack, Argo CD, recommend-and-PR GitHub, and a
+# read-only ServiceAccount. Remediation MCP stays off unless opted in.
+#
+
+{{- $llm := $state.llm }}
+{{- $observe := $state.observe }}
+{{- $gitops := $state.gitops }}
+{{- $github := $state.github }}
+{{- $slack := $state.slack }}
+{{- $mcp := $state.remediation.mcp }}
+
+{{- $extraEnv := list }}
+{{- $extraSecrets := list }}
+{{- $model := dict "model" $llm.model "temperature" 0 }}
+
+{{- if eq $llm.provider "bedrock" }}
+  {{- $model = set $model "aws_region_name" $llm.region }}
+{{- else }}
+  {{- $extraSecrets = append $extraSecrets $llm.secretName }}
+  {{- $envName := "ANTHROPIC_API_KEY" }}
+  {{- if eq $llm.provider "openai" }}{{- $envName = "OPENAI_API_KEY" }}{{- end }}
+  {{- if eq $llm.provider "openai-compatible" }}{{- $envName = "OPENAI_API_KEY" }}{{- end }}
+  {{- $extraEnv = append $extraEnv (dict
+    "name" $envName
+    "valueFrom" (dict "secretKeyRef" (dict
+      "name" $llm.secretName
+      "key" $llm.secretKey
+    ))
+  ) }}
+  {{- $model = set $model "api_key" (printf "envRef:%s" $envName) }}
+  {{- if and (eq $llm.provider "openai-compatible") $llm.baseUrl }}
+    {{- $model = set $model "api_base" $llm.baseUrl }}
+  {{- end }}
+{{- end }}
+
+{{- if $observe.alertmanager.enabled }}
+  {{- $extraEnv = append $extraEnv (dict "name" "ALERTMANAGER_URL" "value" $observe.alertmanager.url) }}
+{{- end }}
+
+{{- if $gitops.enabled }}
+  {{- $extraEnv = append $extraEnv (dict "name" "ARGOCD_SERVER" "value" $gitops.server) }}
+  {{- $extraEnv = append $extraEnv (dict "name" "ARGOCD_OPTS" "value" "--grpc-web --insecure") }}
+  {{- $extraEnv = append $extraEnv (dict
+    "name" "ARGOCD_AUTH_TOKEN"
+    "valueFrom" (dict "secretKeyRef" (dict
+      "name" $gitops.secretName
+      "key" $gitops.secretKey
+      "optional" true
+    ))
+  ) }}
+{{- end }}
+
+{{- if $slack.enabled }}
+  {{- $extraEnv = append $extraEnv (dict
+    "name" "SLACK_TOKEN"
+    "valueFrom" (dict "secretKeyRef" (dict
+      "name" $slack.secretName
+      "key" $slack.secretKey
+    ))
+  ) }}
+  {{- $extraEnv = append $extraEnv (dict "name" "SLACK_CHANNEL" "value" $slack.channel) }}
+{{- end }}
+
+{{- if $github.repository }}
+  {{- $extraEnv = append $extraEnv (dict "name" "HOLMES_GITOPS_REPOSITORY" "value" $github.repository) }}
+{{- end }}
+
+{{- $toolsets := dict
+  "kubernetes/core" (dict
+    "enabled" $state.toolsets.kubernetesCore
+    "llm_instructions" "This cluster runs many Crossplane CRDs. Query Kubernetes on demand with namespace, label_selector, or field_selector. Do not start cluster-wide watches or cache every custom resource."
+  )
+  "kubernetes/logs" (dict "enabled" $state.toolsets.kubernetesLogs)
+  "prometheus/metrics" (dict
+    "enabled" $observe.prometheus.enabled
+    "config" (dict "prometheus_url" $observe.prometheus.url)
+  )
+  "kubernetes/kube-prometheus-stack" (dict "enabled" $observe.kubePrometheusStack.enabled)
+  "grafana/loki" (dict
+    "enabled" $observe.loki.enabled
+    "config" (dict "api_url" $observe.loki.url)
+  )
+  "grafana/tempo" (dict
+    "enabled" $observe.tempo.enabled
+    "config" (dict "api_url" $observe.tempo.url)
+  )
+  "argocd/core" (dict "enabled" $gitops.enabled)
+  "robusta" (dict "enabled" false)
+  "internet" (dict "enabled" false)
+}}
+
+{{- $customRules := list
+  (dict
+    "apiGroups" (list "hops.ops.com.ai" "aws.hops.ops.com.ai")
+    "resources" (list "*")
+    "verbs" (list "get" "list")
+  )
+  (dict
+    "apiGroups" (list "")
+    "resources" (list "services/proxy")
+    "verbs" (list "get")
+  )
+}}
+
+{{- $networkPolicy := dict "enabled" true "additionalIngressRules" list }}
+{{- if and $observe.alertmanager.enabled $observe.alertmanager.webhook.enabled }}
+  {{- $networkPolicy = set $networkPolicy "additionalIngressRules" (list
+    (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $observe.namespace)))
+  ) }}
+{{- end }}
+
+{{- $mcpAddons := dict
+  "github" (dict
+    "enabled" $github.enabled
+    "auth" (dict
+      "secretName" $github.secretName
+      "secretKey" $github.secretKey
+    )
+    "config" (dict
+      "toolsets" "repos,issues,pull_requests,actions,context"
+    )
+  )
+  "kubernetesRemediation" (dict
+    "enabled" $mcp.enabled
+    "config" (dict
+      "allowedCommands" $mcp.allowedCommands
+      "allowArbitraryKubectlCommands" false
+    )
+  )
+}}
+
+{{- $chartDefaults := dict
+  "enableTelemetry" false
+  "createServiceAccount" true
+  "customServiceAccountName" $state.serviceAccount.name
+  "serviceAccount" (dict "annotations" $state.serviceAccount.annotations)
+  "resources" $state.resources
+  "toolsets" $toolsets
+  "customClusterRoleRules" $customRules
+  "crdPermissions" (dict
+    "argo" true
+    "flux" false
+    "kafka" false
+    "keda" true
+    "crossplane" true
+    "istio" true
+    "gatewayApi" true
+    "velero" false
+    "externalSecrets" true
+  )
+  "additionalEnvVars" $extraEnv
+  "extraEnvVarsSecrets" $extraSecrets
+  "modelList" (dict $llm.name $model)
+  "mcpAddons" $mcpAddons
+  "operator" (dict "enabled" $state.operator.enabled)
+  "networkPolicy" $networkPolicy
+}}
+
+---
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: Release
+metadata:
+  name: {{ $state.name }}-holmes
+  annotations:
+    {{ setResourceNameAnnotation "helm-release-holmes" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    chart:
+      name: holmes
+      repository: https://robusta-charts.storage.googleapis.com
+      # renovate: datasource=helm depName=holmes registryUrl=https://robusta-charts.storage.googleapis.com
+      version: {{ $state.chartVersion }}
+    namespace: {{ $state.namespace }}
+    {{- if $state.overrideAllValues }}
+    values:
+      {{- toYaml $state.overrideAllValues | nindent 6 }}
+    {{- else }}
+    {{- $merged := mergeOverwrite $chartDefaults $state.values }}
+    values:
+      {{- toYaml $merged | nindent 6 }}
+    {{- end }}
+  rollbackLimit: 3
+  providerConfigRef:
+    name: {{ $state.helmProviderConfigRef.name }}
+    kind: {{ $state.helmProviderConfigRef.kind }}
+
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-holmes-before-namespace
+  annotations:
+    {{ setResourceNameAnnotation "usage-holmes-namespace" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  replayDeletion: true
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-namespace
+  by:
+    apiVersion: helm.m.crossplane.io/v1beta1
+    kind: Release
+    resourceRef:
+      name: {{ $state.name }}-holmes
+
+{{- if and $state.podIdentity.enabled $state.observed.helmReleaseReady $state.observed.podIdentityReady }}
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-holmes-before-pod-identity
+  annotations:
+    {{ setResourceNameAnnotation "usage-holmes-pod-identity" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  replayDeletion: true
+  of:
+    apiVersion: aws.hops.ops.com.ai/v1alpha1
+    kind: PodIdentity
+    resourceRef:
+      name: {{ $state.podIdentity.name }}
+  by:
+    apiVersion: helm.m.crossplane.io/v1beta1
+    kind: Release
+    resourceRef:
+      name: {{ $state.name }}-holmes
+{{- end }}
