@@ -12,4 +12,3 @@ _output/
 **/aws-creds
 tests/**/secrets/
 apis/**/configuration.yaml
-tests/**/model/
